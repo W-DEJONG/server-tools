@@ -9,10 +9,10 @@ fi
 
 echo "SSH password login: $(ssh_password_login_state)"
 echo
-meilisearch_status
-redis_status
 mysql_status
 postgresql_status
+redis_status
+meilisearch_status
 echo
 php_status=0
 php_upload_progress_check 1 || php_status=$?
