@@ -87,6 +87,7 @@ command_summary() {
     update-monitoring) echo "Refresh Prometheus retention and Loki config without reinstalling monitoring" ;;
     update-php) echo "Upgrade every installed PHP version to the latest patch" ;;
     update-probes) echo "Update Alloy config, application log access, nginx request logs, and HTTP probes" ;;
+    upgrade-meilisearch) echo "Upgrade the Meilisearch database to the installed engine version, with a backup" ;;
     *) echo "No summary available" ;;
   esac
 }
@@ -1524,6 +1525,49 @@ Options:
 
 Examples:
   server-tool update-probes -y
+EOF
+      ;;
+    upgrade-meilisearch)
+      cat <<'EOF'
+upgrade-meilisearch
+
+Upgrade the Meilisearch database to the version of the installed engine.
+Meilisearch refuses to start when its data was written by another version,
+for example after an apt upgrade or a repeated install meilisearch:
+"Your database version (1.53.1) is incompatible with your current engine
+version (1.59.0)".
+
+The command reads the database version from the VERSION file in the data
+directory (db_path in /etc/meilisearch.toml), then:
+  1. stops Meilisearch and copies the data directory to <data>.bak-<version>
+  2. starts Meilisearch once with MEILI_UPGRADE_DB=true through a temporary
+     systemd drop-in (/etc/systemd/system/meilisearch.service.d/upgrade-db.conf)
+  3. waits for the upgradeDatabase task to succeed
+  4. removes the drop-in and restarts Meilisearch
+
+The upgrade is not atomic, so keep the backup until your applications work.
+If the upgrade fails the drop-in is removed, the service stays stopped and
+the commands to restore the backup are printed. Downgrades are not supported
+and databases older than 1.12.0 cannot be upgraded in place.
+
+With --reset the data directory is moved to <data>.old-<version>-<time> and
+Meilisearch starts with an empty database. Rebuild all indexes afterwards.
+Use this when the upgrade fails or the old indexes are not needed.
+
+The engine itself is not changed. Run server-tool install meilisearch or
+apt upgrade first when you want a newer engine.
+
+Usage:
+  server-tool upgrade-meilisearch [--reset] [-y]
+
+Options:
+  --reset        Start with an empty database instead of upgrading
+  -y, --yes      Skip confirmation prompts
+
+Examples:
+  server-tool upgrade-meilisearch
+  server-tool upgrade-meilisearch -y
+  server-tool upgrade-meilisearch --reset -y
 EOF
       ;;
     *)

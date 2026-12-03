@@ -108,6 +108,12 @@ server-tool help status | grep -q 'default host'
 server-tool help install nginx | grep -q 'default host'
 server-tool help install k6 | grep -q 'k6-amqp'
 server-tool help update-probes | grep -q 'Usage:'
+server-tool help upgrade-meilisearch | grep -q 'Usage:'
+server-tool help upgrade-meilisearch | grep -q -- '--reset'
+if server-tool upgrade-meilisearch -y; then
+    echo "Expected upgrade-meilisearch to fail before Meilisearch is installed"
+    exit 1
+fi
 if server-tool update-grafana -y; then
     echo "Expected update-grafana to fail before monitoring is installed"
     exit 1
@@ -701,6 +707,7 @@ if [ "$meili_ok" -ne 1 ]; then
     echo "Timed out waiting for Meilisearch"
     exit 1
 fi
+server-tool upgrade-meilisearch -y | grep -q 'Nothing to upgrade'
 
 echo "==> install postgresql ${postgres_version}"
 server-tool install postgresql -y "$postgres_version"

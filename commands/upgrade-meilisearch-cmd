@@ -1,0 +1,248 @@
+#!/bin/bash
+set -eo pipefail
+
+usage="Usage: server-tool upgrade-meilisearch [--reset] [-y]"
+reset=0
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --reset)
+      reset=1
+      shift
+      ;;
+    *)
+      echo "$usage"
+      exit 1
+      ;;
+  esac
+done
+
+upgrade_timeout=900
+dropin_dir="/etc/systemd/system/meilisearch.service.d"
+dropin="$dropin_dir/upgrade-db.conf"
+
+remove_upgrade_dropin() {
+  rm -f "$dropin"
+  rmdir "$dropin_dir" 2>/dev/null || true
+  systemctl daemon-reload
+}
+
+wait_for_meilisearch_health() {
+  local url="$1" seconds="$2" waited=0
+  while [ "$waited" -lt "$seconds" ]; do
+    if curl -sf -m 5 "$url/health" >/dev/null 2>&1; then
+      return 0
+    fi
+    sleep 1
+    waited=$((waited + 1))
+  done
+  return 1
+}
+
+if ! systemctl cat meilisearch >/dev/null 2>&1; then
+  echo "Error: Meilisearch is not installed."
+  echo "Run: server-tool install meilisearch"
+  exit 1
+fi
+
+meili_bin="$(meilisearch_service_binary)"
+if [ -z "$meili_bin" ] || [ ! -x "$meili_bin" ]; then
+  echo "Error: could not find the Meilisearch binary used by the service."
+  exit 1
+fi
+
+db_path="$(meilisearch_config_value db_path)"
+[ -n "$db_path" ] || db_path="/var/lib/meilisearch/data"
+db_path="${db_path%/}"
+if [ ! -d "$db_path" ]; then
+  echo "Error: Meilisearch data directory $db_path does not exist."
+  exit 1
+fi
+
+engine_version="$(meilisearch_binary_version "$meili_bin" || true)"
+if [ -z "$engine_version" ]; then
+  echo "Error: could not read the Meilisearch engine version from $meili_bin."
+  exit 1
+fi
+
+db_version=""
+if [ -r "$db_path/VERSION" ]; then
+  db_version="$(tr -d '[:space:]' < "$db_path/VERSION")"
+fi
+if ! [[ "$db_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+  if [ "$reset" -eq 1 ]; then
+    db_version="unknown"
+  else
+    echo "Error: could not read the database version from $db_path/VERSION."
+    echo "Use --reset to start with an empty database instead."
+    exit 1
+  fi
+fi
+
+echo "Meilisearch engine:   $engine_version ($meili_bin)"
+echo "Meilisearch database: $db_version ($db_path)"
+
+timestamp="$(date +%Y%m%d%H%M%S)"
+
+if [ "$reset" -eq 1 ]; then
+  confirm_or_exit "This will stop Meilisearch, move $db_path aside and start with an EMPTY database. All indexes must be rebuilt afterwards. Continue? (y/n): "
+
+  old_path="${db_path}.old-${db_version}-${timestamp}"
+  systemctl stop meilisearch 2>/dev/null || true
+  mv "$db_path" "$old_path"
+  mkdir -p "$db_path"
+  chown --reference="$old_path" "$db_path"
+  chmod --reference="$old_path" "$db_path"
+
+  systemctl reset-failed meilisearch 2>/dev/null || true
+  systemctl start meilisearch
+  base_url="$(meilisearch_local_url)"
+  if ! wait_for_meilisearch_health "$base_url" 60; then
+    echo "Error: Meilisearch did not become healthy. See: journalctl -u meilisearch -n 50"
+    echo "The old data is still available in $old_path"
+    exit 1
+  fi
+
+  echo
+  echo "Meilisearch is running with an empty database."
+  echo "  Old data: $old_path"
+  echo "Rebuild your indexes (reindex) from the applications that use Meilisearch."
+  echo "Remove the old data when you no longer need it: rm -rf $old_path"
+  exit 0
+fi
+
+if [ "$db_version" = "$engine_version" ]; then
+  if [ -f "$dropin" ]; then
+    echo "Removing leftover upgrade setting $dropin"
+    remove_upgrade_dropin
+  fi
+  echo "The database already matches the engine. Nothing to upgrade."
+  exit 0
+fi
+
+if version_at_least "$db_version" "$engine_version"; then
+  echo "Error: database version $db_version is newer than engine $engine_version. Downgrading is not supported."
+  echo "Install a Meilisearch version that is at least $db_version, or use --reset."
+  exit 1
+fi
+
+if ! version_at_least "$engine_version" "1.51.0"; then
+  echo "Error: the engine ($engine_version) is too old for an in-place upgrade; this needs Meilisearch 1.51.0 or newer."
+  exit 1
+fi
+
+if ! version_at_least "$db_version" "1.12.0"; then
+  echo "Error: database version $db_version is too old for an in-place upgrade (needs 1.12.0 or newer)."
+  echo "Create a dump with the old version and import it, or use --reset to start empty."
+  exit 1
+fi
+
+backup_path="${db_path}.bak-${db_version}"
+if [ -e "$backup_path" ]; then
+  backup_path="${backup_path}-${timestamp}"
+fi
+
+need_kb="$(du -sk "$db_path" | cut -f1)"
+avail_kb="$(df -Pk "$(dirname "$db_path")" | awk 'NR==2 {print $4}')"
+if [ "$avail_kb" -lt "$need_kb" ]; then
+  echo "Error: not enough free disk space for a backup. Need ${need_kb} KB, have ${avail_kb} KB."
+  exit 1
+fi
+
+confirm_or_exit "This will stop Meilisearch, copy $db_path to $backup_path and upgrade the database from $db_version to $engine_version. Indexing pauses meanwhile. Continue? (y/n): "
+
+systemctl stop meilisearch 2>/dev/null || true
+
+echo "Copying $db_path to $backup_path..."
+if ! cp -a "$db_path" "$backup_path"; then
+  rm -rf "$backup_path"
+  echo "Error: backup failed, nothing was changed."
+  exit 1
+fi
+
+install -d -m 755 "$dropin_dir"
+printf '[Service]\nEnvironment=MEILI_UPGRADE_DB=true\n' > "$dropin"
+systemctl daemon-reload
+systemctl reset-failed meilisearch 2>/dev/null || true
+systemctl start meilisearch
+
+base_url="$(meilisearch_local_url)"
+master_key="$(meilisearch_config_value master_key)"
+echo "Upgrading the database (this can take a while)..."
+
+outcome="timeout"
+empty_polls=0
+waited=0
+while [ "$waited" -lt "$upgrade_timeout" ]; do
+  service_state="$(systemctl is-active meilisearch 2>/dev/null || true)"
+  restarts="$(systemctl show -p NRestarts --value meilisearch 2>/dev/null || true)"
+  if [ "$service_state" = "failed" ] || [ "$service_state" = "inactive" ] || [ "${restarts:-0}" -ge 3 ]; then
+    outcome="service-failed"
+    break
+  fi
+
+  if curl -sf -m 5 "$base_url/health" >/dev/null 2>&1; then
+    task_status="$(meilisearch_upgrade_task_status "$base_url" "$master_key")"
+    case "$task_status" in
+      succeeded)
+        outcome="ok"
+        break
+        ;;
+      failed|canceled)
+        outcome="task-failed"
+        break
+        ;;
+      "")
+        # No task visible (no master key or no upgrade task). Accept a healthy
+        # service after a short grace period.
+        empty_polls=$((empty_polls + 1))
+        if [ "$empty_polls" -ge 10 ]; then
+          outcome="ok-unverified"
+          break
+        fi
+        ;;
+    esac
+  fi
+
+  sleep 3
+  waited=$((waited + 3))
+done
+
+case "$outcome" in
+  ok|ok-unverified)
+    remove_upgrade_dropin
+    systemctl restart meilisearch
+    if ! wait_for_meilisearch_health "$base_url" 60; then
+      echo "Error: Meilisearch did not become healthy after the restart. See: journalctl -u meilisearch -n 50"
+      echo "Backup: $backup_path"
+      exit 1
+    fi
+    echo
+    echo "Meilisearch database upgraded from $db_version to $engine_version."
+    if [ "$outcome" = "ok-unverified" ]; then
+      echo "Warning: the upgrade task could not be verified through the API; the service is healthy."
+    fi
+    echo "  Backup: $backup_path"
+    echo "Remove the backup when you have checked your applications: rm -rf $backup_path"
+    ;;
+  timeout)
+    echo
+    echo "The upgrade is still running after ${upgrade_timeout}s. Meilisearch keeps working on it."
+    echo "Follow it with: journalctl -u meilisearch -f"
+    echo "Run server-tool upgrade-meilisearch again when it has finished to clean up."
+    echo "  Backup: $backup_path"
+    exit 1
+    ;;
+  *)
+    echo
+    echo "Error: the Meilisearch upgrade failed ($outcome)."
+    journalctl -u meilisearch -n 20 --no-pager 2>/dev/null || true
+    systemctl stop meilisearch 2>/dev/null || true
+    remove_upgrade_dropin
+    echo
+    echo "The data was copied to $backup_path before the upgrade. To go back:"
+    echo "  systemctl stop meilisearch"
+    echo "  rm -rf $db_path && mv $backup_path $db_path"
+    echo "Or start with an empty database and reindex: server-tool upgrade-meilisearch --reset"
+    exit 1
+    ;;
+esac

@@ -3782,6 +3782,53 @@ listen_endpoints() {
   printf '%s\n' "$out"
 }
 
+version_at_least() {
+  # True when version $1 is greater than or equal to version $2.
+  [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | sed -n '1p')" = "$2" ]
+}
+
+meilisearch_config_value() {
+  # Prints a string value from /etc/meilisearch.toml, or nothing.
+  local key="$1" config="/etc/meilisearch.toml"
+  [ -r "$config" ] || return 0
+  awk -F'"' -v key="$key" '$0 ~ "^[[:space:]]*" key "[[:space:]]*=" {v=$2} END {print v}' "$config"
+}
+
+meilisearch_service_binary() {
+  # The binary the systemd unit really starts, falling back to PATH.
+  local bin
+  bin="$(systemctl show -p ExecStart --value meilisearch 2>/dev/null | sed -n 's/.*path=\([^ ;]*\).*/\1/p')"
+  [ -n "$bin" ] || bin="$(command -v meilisearch || true)"
+  printf '%s\n' "$bin"
+}
+
+meilisearch_binary_version() {
+  "$1" --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | sed -n '1p'
+}
+
+meilisearch_local_url() {
+  local addr host port
+  addr="$(meilisearch_config_value http_addr)"
+  [ -n "$addr" ] || addr="127.0.0.1:7700"
+  port="${addr##*:}"
+  host="${addr%:*}"
+  case "$host" in
+    ""|0.0.0.0|"::"|"[::]"|"*") host="127.0.0.1" ;;
+  esac
+  printf 'http://%s:%s\n' "$host" "$port"
+}
+
+meilisearch_upgrade_task_status() {
+  # Usage: meilisearch_upgrade_task_status <base-url> <master-key>
+  # Prints the status of the latest upgradeDatabase task, or nothing. The key is
+  # passed on stdin so it never shows up in the process list.
+  local url="$1" key="$2" body
+  [ -n "$key" ] || return 0
+  body="$(printf 'header = "Authorization: Bearer %s"\n' "$key" \
+    | curl -sS -m 10 -K - "$url/tasks?types=upgradeDatabase&limit=1" 2>/dev/null || true)"
+  printf '%s\n' "$body" | grep -o '"status":"[A-Za-z]*"' | sed -n '1s/.*:"\(.*\)"/\1/p' || true
+}
+
 meilisearch_status() {
   local config="/etc/meilisearch.toml" addr
   if ! command -v meilisearch >/dev/null 2>&1 && [ ! -f "$config" ]; then

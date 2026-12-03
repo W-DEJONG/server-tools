@@ -83,6 +83,11 @@ server-tool update-monitoring
 server-tool update-monitoring -y
 server-tool update-probes
 server-tool update-probes -y
+# Upgrade the Meilisearch data to the installed engine version (backs up first)
+server-tool upgrade-meilisearch
+server-tool upgrade-meilisearch -y
+# Start Meilisearch with an empty database instead (reindex afterwards)
+server-tool upgrade-meilisearch --reset -y
 server-tool install aws
 server-tool install aws my-backups
 server-tool install aws my-backups -y
