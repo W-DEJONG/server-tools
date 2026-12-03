@@ -48,26 +48,28 @@ chown -R meilisearch:meilisearch /var/lib/meilisearch
 chmod 750 /var/lib/meilisearch
 
 config_path="/etc/meilisearch.toml"
-created_master_key=""
+master_key_created=0
 if [ -f "$config_path" ]; then
   echo "Meilisearch config $config_path already exists, leaving it unchanged."
 else
   if command -v openssl >/dev/null 2>&1; then
-    created_master_key="$(openssl rand -hex 32)"
+    master_key="$(openssl rand -hex 32)"
   else
-    created_master_key="$(dd if=/dev/urandom bs=32 count=1 2>/dev/null | od -An -tx1 | tr -d ' \n')"
+    master_key="$(dd if=/dev/urandom bs=32 count=1 2>/dev/null | od -An -tx1 | tr -d ' \n')"
   fi
 
+  # Create the file with its final owner and mode before writing the key into it.
+  install -m 640 -o root -g meilisearch /dev/null "$config_path"
   cat > "$config_path" <<EOF
 env = "production"
-master_key = "$created_master_key"
+master_key = "$master_key"
 db_path = "/var/lib/meilisearch/data"
 dump_dir = "/var/lib/meilisearch/dumps"
 snapshot_dir = "/var/lib/meilisearch/snapshots"
 http_addr = "127.0.0.1:7700"
 EOF
-  chown root:meilisearch "$config_path"
-  chmod 640 "$config_path"
+  unset master_key
+  master_key_created=1
 fi
 
 unit_exists=0
@@ -98,6 +100,28 @@ WorkingDirectory=/var/lib/meilisearch
 ExecStart=$meili_bin --config-file-path $config_path
 Restart=on-failure
 
+# Hardening
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/meilisearch
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+LockPersonality=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+SystemCallArchitectures=native
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+
 [Install]
 WantedBy=multi-user.target
 EOF
@@ -109,9 +133,8 @@ systemctl enable --now meilisearch
 echo
 echo "Meilisearch is ready."
 echo "  Listen:  127.0.0.1:7700"
-echo "  Config:  $config_path"
+echo "  Config:  $config_path (contains the master key, readable by root and group meilisearch)"
 echo "  Data:    /var/lib/meilisearch/data"
-if [ -n "$created_master_key" ]; then
-  echo "  Master key: $created_master_key"
-  echo "Store this master key now; it is saved in $config_path."
+if [ "$master_key_created" -eq 1 ]; then
+  echo "  Master key: stored in $config_path (not printed)."
 fi

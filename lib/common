@@ -3751,6 +3751,103 @@ list_server_tool_apps_verbose() {
   print_tsv_columns "${rows[@]}"
 }
 
+systemd_unit_state() {
+  # Prints the state of the first existing unit among the given names.
+  local unit state
+  for unit in "$@"; do
+    if systemctl cat "$unit" >/dev/null 2>&1; then
+      state="$(systemctl is-active "$unit" 2>/dev/null || true)"
+      printf '%s\n' "${state:-unknown}"
+      return 0
+    fi
+  done
+  printf '%s\n' unknown
+}
+
+listen_endpoints() {
+  # Usage: listen_endpoints <port> <addresses separated by spaces or commas>
+  # Prints addr:port entries; IPv6 addresses are bracketed and a leading "-"
+  # (Redis optional bind) is dropped.
+  local port="$1" addr out=""
+  local -a addrs=()
+  IFS=', ' read -r -a addrs <<<"${2:-}" || true
+  for addr in "${addrs[@]}"; do
+    addr="${addr#-}"
+    [ -n "$addr" ] || continue
+    case "$addr" in
+      *:*) addr="[$addr]" ;;
+    esac
+    out="${out:+$out, }$addr:$port"
+  done
+  printf '%s\n' "$out"
+}
+
+meilisearch_status() {
+  local config="/etc/meilisearch.toml" addr
+  if ! command -v meilisearch >/dev/null 2>&1 && [ ! -f "$config" ]; then
+    echo "Meilisearch: not installed"
+    return 0
+  fi
+  addr="127.0.0.1:7700"
+  if [ -r "$config" ]; then
+    addr="$(awk -F'"' '/^[[:space:]]*http_addr[[:space:]]*=/ {print $2; exit}' "$config")"
+    [ -n "$addr" ] || addr="127.0.0.1:7700"
+  fi
+  echo "Meilisearch: installed, service $(systemd_unit_state meilisearch), listen $addr"
+}
+
+redis_status() {
+  local conf="/etc/redis/redis.conf" bind="" port=""
+  if ! command -v redis-server >/dev/null 2>&1; then
+    echo "Redis: not installed"
+    return 0
+  fi
+  if [ -r "$conf" ]; then
+    bind="$(awk '/^[[:space:]]*bind[[:space:]]/ {sub(/^[[:space:]]*bind[[:space:]]+/, ""); print; exit}' "$conf" || true)"
+    port="$(awk '/^[[:space:]]*port[[:space:]]/ {print $2; exit}' "$conf" || true)"
+  fi
+  # Debian defaults when the config does not say otherwise.
+  [ -n "$bind" ] || bind="127.0.0.1 -::1"
+  [ -n "$port" ] || port="6379"
+  echo "Redis: installed, service $(systemd_unit_state redis-server redis), listen $(listen_endpoints "$port" "$bind")"
+}
+
+mysql_status() {
+  local opts bind port
+  if ! command -v mysqld >/dev/null 2>&1; then
+    echo "MySQL: not installed"
+    return 0
+  fi
+  opts="$(mysqld --print-defaults 2>/dev/null || true)"
+  bind="$(printf '%s\n' "$opts" | tr ' ' '\n' | awk -F= '$1=="--bind-address" {v=$2} END {print v}')"
+  port="$(printf '%s\n' "$opts" | tr ' ' '\n' | awk -F= '$1=="--port" {v=$2} END {print v}')"
+  [ -n "$bind" ] || bind="127.0.0.1"
+  [ -n "$port" ] || port="3306"
+  echo "MySQL: installed, service $(systemd_unit_state mysql mysqld), listen $(listen_endpoints "$port" "$bind")"
+}
+
+postgresql_status() {
+  local ver cluster port status conf listen found=0
+  if ! command -v pg_lsclusters >/dev/null 2>&1; then
+    echo "PostgreSQL: not installed"
+    return 0
+  fi
+  while read -r ver cluster port status _; do
+    [ -n "${ver:-}" ] || continue
+    found=1
+    conf="/etc/postgresql/$ver/$cluster/postgresql.conf"
+    listen=""
+    if [ -r "$conf" ]; then
+      listen="$(awk '/^[[:space:]]*listen_addresses[[:space:]]*=/ {v=$0} END {sub(/^[^=]*=/, "", v); print v}' "$conf" | sed -e 's/#.*//' -e "s/[[:space:]'\"]//g")"
+    fi
+    [ -n "$listen" ] || listen="localhost"
+    echo "PostgreSQL $ver/$cluster: installed, service $status, listen $(listen_endpoints "$port" "$listen")"
+  done < <(pg_lsclusters -h 2>/dev/null || true)
+  if [ "$found" -eq 0 ]; then
+    echo "PostgreSQL: installed, no clusters"
+  fi
+}
+
 ssh_password_login_state() {
   local dump password kbd
   if ! command -v sshd >/dev/null 2>&1; then
