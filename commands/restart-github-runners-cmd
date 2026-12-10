@@ -1,0 +1,145 @@
+#!/bin/bash
+set -eo pipefail
+
+usage="Usage: server-tool restart-github-runners [<name>] [-y]"
+if [ $# -gt 1 ]; then
+  echo "$usage"
+  exit 1
+fi
+
+runner_name_filter="${1:-}"
+
+runner_config_value() {
+  local config_file="$1"
+  local field="$2"
+  sed -n "s/^[[:space:]]*\"${field}\"[[:space:]]*:[[:space:]]*\"\([^\"]*\)\".*/\1/p" "$config_file"
+}
+
+runner_field() {
+  local dir="$1"
+  local field="$2"
+  local fallback="$3"
+  local value=""
+  if [ -f "$dir/.runner" ]; then
+    value="$(runner_config_value "$dir/.runner" "$field")"
+  fi
+  if [ -z "$value" ] || [[ "$value" =~ [[:space:]] ]]; then
+    printf '%s\n' "$fallback"
+    return
+  fi
+  printf '%s\n' "$value"
+}
+
+is_runner_dir() {
+  local dir="$1"
+  [ -d "$dir" ] && [ ! -L "$dir" ] || return 1
+  [ -f "$dir/.runner" ] || [ -x "$dir/config.sh" ] || [ -f "$dir/.service" ]
+}
+
+collect_user_runners() {
+  local username="$1"
+  local user_home="$2"
+  local dir name named
+
+  dir="$user_home/actions-runner"
+  if is_runner_dir "$dir"; then
+    name="$(runner_field "$dir" agentName -)"
+    printf '%s %s %s\n' "$username" "$name" "$dir"
+  fi
+
+  if [ -d "$user_home/actions-runners" ] && [ ! -L "$user_home/actions-runners" ]; then
+    for named in "$user_home/actions-runners"/*; do
+      is_runner_dir "$named" || continue
+      name="$(runner_field "$named" agentName "$(basename "$named")")"
+      printf '%s %s %s\n' "$username" "$name" "$named"
+    done
+  fi
+}
+
+if [ -n "$runner_name_filter" ]; then
+  if ! [[ "$runner_name_filter" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then
+    echo "Error: runner name must start with a letter or number and may only contain letters, numbers, dots, underscores and hyphens."
+    exit 1
+  fi
+fi
+
+runners=()
+while IFS= read -r line; do
+  [ -n "$line" ] || continue
+  runners+=("$line")
+done < <(
+  if [ -d /home ]; then
+    for user_home in /home/*; do
+      [ -d "$user_home" ] || continue
+      [ -L "$user_home" ] && continue
+      username="$(basename "$user_home")"
+      case "$username" in
+        ""|*/*|root|admin|www-data|nginx|nobody|daemon)
+          continue
+          ;;
+      esac
+      collect_user_runners "$username" "$user_home"
+    done
+  fi | sort | while IFS= read -r entry; do
+    [ -n "$entry" ] || continue
+    rest="${entry#* }"
+    name="${rest%% *}"
+    if [ -n "$runner_name_filter" ] && [ "$name" != "$runner_name_filter" ]; then
+      continue
+    fi
+    printf '%s\n' "$entry"
+  done
+)
+
+if [ ${#runners[@]} -eq 0 ]; then
+  if [ -n "$runner_name_filter" ]; then
+    echo "Error: no GitHub runner named '$runner_name_filter'."
+    exit 1
+  fi
+  echo "No GitHub runners found."
+  exit 0
+fi
+
+echo "Runners to restart:"
+for entry in "${runners[@]}"; do
+  username="${entry%% *}"
+  rest="${entry#* }"
+  name="${rest%% *}"
+  runner_dir="${rest#* }"
+  echo "  $username $name ($runner_dir)"
+done
+
+confirm_or_exit "This will restart ${#runners[@]} GitHub Actions runner(s). Do you want to proceed? (y/n): "
+
+failed=0
+for entry in "${runners[@]}"; do
+  username="${entry%% *}"
+  rest="${entry#* }"
+  name="${rest%% *}"
+  runner_dir="${rest#* }"
+
+  if [ ! -x "$runner_dir/svc.sh" ] || [ ! -f "$runner_dir/.service" ]; then
+    echo "Skipping $username/$name: no installed service in $runner_dir"
+    failed=1
+    continue
+  fi
+
+  echo "Restarting $username/$name..."
+  (
+    cd "$runner_dir"
+    ./svc.sh stop || true
+    ./svc.sh start
+  ) || {
+    echo "Error: failed to restart $username/$name"
+    failed=1
+    continue
+  }
+done
+
+echo
+if [ "$failed" -eq 0 ]; then
+  echo "Restarted ${#runners[@]} GitHub Actions runner(s)."
+else
+  echo "Finished with errors. Some runners were not restarted."
+  exit 1
+fi

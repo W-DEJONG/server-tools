@@ -162,6 +162,9 @@ server-tool create-github-runner https://github.com/my-org AAAA -n web-1 -l depl
 server-tool create-github-runner https://github.com/my-org BBBB -n web-2 -l test -u github-runner -y
 server-tool list-github-runners [<username>]
 server-tool list-github-runners github-runner
+server-tool restart-github-runners [<name>] [-y]
+server-tool restart-github-runners -y
+server-tool restart-github-runners web-1 -y
 server-tool delete-github-runner -n <name> [-u <username>] [-t <removal-token>] [-y]
 server-tool delete-github-runner -n web-2 -u github-runner -t CCCC -y
 ```

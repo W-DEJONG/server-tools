@@ -267,6 +267,32 @@ if server-tool list-github-runners ghrunner extra; then
     exit 1
 fi
 
+echo "==> restart-github-runners restarts all or one runner"
+server-tool help | grep -q restart-github-runners
+server-tool help restart-github-runners | grep -q 'every runner under /home'
+if server-tool restart-github-runners web-1 extra -y; then
+    echo "Expected restart-github-runners to reject extra arguments"
+    exit 1
+fi
+if server-tool restart-github-runners '../other' -y; then
+    echo "Expected restart-github-runners to reject a path-like runner name"
+    exit 1
+fi
+if server-tool restart-github-runners missing -y; then
+    echo "Expected restart-github-runners to reject an unknown runner"
+    exit 1
+fi
+server-tool restart-github-runners web-2 -y
+[ "$(tr '\n' ' ' < "$call_log/web-2.svc")" = "stop start " ]
+test ! -e "$call_log/web-1.svc"
+test ! -e "$call_log/web-3.svc"
+rm -f "$call_log"/*.svc
+server-tool restart-github-runners -y
+for runner_label in web-1 web-2 web-3; do
+    [ "$(tr '\n' ' ' < "$call_log/${runner_label}.svc")" = "stop start " ]
+done
+rm -f "$call_log"/*.svc
+
 if server-tool delete-github-runner -n missing -u ghrunner -y; then
     echo "Expected delete-github-runner to reject an unknown runner"
     exit 1
