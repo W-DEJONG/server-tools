@@ -1791,6 +1791,24 @@ Examples:
   server-tool install meilisearch -y
 EOF
       ;;
+    mongodb)
+      cat <<'EOF'
+install mongodb
+
+Install MongoDB 8.0 Community Edition from the official MongoDB repo
+and enable the mongod service. Systemd unit status and journal logs are
+picked up by Alloy when monitoring is installed.
+
+Usage:
+  server-tool install mongodb [-y]
+
+Options:
+  -y, --yes      Skip confirmation prompts
+
+Examples:
+  server-tool install mongodb -y
+EOF
+      ;;
     mysql)
       cat <<'EOF'
 install mysql

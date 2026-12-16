@@ -63,6 +63,7 @@ server-tool install postgresql
 server-tool install postgresql -y 17 18
 server-tool install memcached
 server-tool install redis
+server-tool install mongodb
 server-tool install meilisearch
 # k6 v0.55.0 with the AMQP module, installed as /usr/local/bin/k6-amqp
 server-tool install k6

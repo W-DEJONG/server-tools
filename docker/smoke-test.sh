@@ -107,6 +107,7 @@ server-tool help check-default-host | grep -q -- '--check'
 server-tool help status | grep -q 'default host'
 server-tool help install nginx | grep -q 'default host'
 server-tool help install k6 | grep -q 'k6-amqp'
+server-tool help install mongodb | grep -q 'MongoDB 8.0'
 server-tool help update-probes | grep -q 'Usage:'
 server-tool help upgrade-meilisearch | grep -q 'Usage:'
 server-tool help upgrade-meilisearch | grep -q -- '--reset'
@@ -710,6 +711,22 @@ server-tool install memcached -y
 
 echo "==> install redis"
 server-tool install redis -y
+
+echo "==> install mongodb"
+server-tool install mongodb -y
+systemctl is-active --quiet mongod
+mongo_ok=0
+for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30; do
+    if mongosh --quiet --eval 'db.runCommand({ ping: 1 }).ok' 2>/dev/null | grep -qx 1; then
+        mongo_ok=1
+        break
+    fi
+    sleep 1
+done
+if [ "$mongo_ok" -ne 1 ]; then
+    echo "Timed out waiting for MongoDB"
+    exit 1
+fi
 
 echo "==> install k6"
 server-tool install k6 -y

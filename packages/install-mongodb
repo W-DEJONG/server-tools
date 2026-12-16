@@ -1,0 +1,28 @@
+#!/bin/bash
+set -eo pipefail
+
+# shellcheck disable=SC1091
+source "$SERVER_TOOL_ROOT/lib/common"
+
+confirm_or_exit "This will install and configure MongoDB 8.0. Do you want to proceed? (y/n): "
+
+arch="$(debian_arch)"
+case "$arch" in
+  amd64)
+    ;;
+  *)
+    echo "Error: MongoDB 8.0 Community is only packaged for amd64 on Debian. Detected: $arch"
+    exit 1
+    ;;
+esac
+
+if dpkg -l mongodb mongodb-server 2>/dev/null | grep -q '^ii'; then
+  echo "Error: the Debian mongodb package is installed and conflicts with mongodb-org."
+  echo "Remove it first, then re-run: server-tool install mongodb"
+  exit 1
+fi
+
+echo "Installing MongoDB 8.0..."
+ensure_mongodb_repo
+apt install -y mongodb-org
+systemctl enable --now mongod

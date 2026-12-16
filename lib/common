@@ -3127,6 +3127,43 @@ ensure_meilisearch_repo() {
   apt-get update
 }
 
+write_mongodb_sources_list() {
+  local suite="$1"
+  cat > /etc/apt/sources.list.d/mongodb-org-8.0.list <<EOF
+deb [signed-by=/usr/share/keyrings/mongodb-server-8.0.gpg] https://repo.mongodb.org/apt/debian ${suite}/mongodb-org/8.0 main
+EOF
+}
+
+install_mongodb_keyring() {
+  local tmp
+
+  mkdir -p /usr/share/keyrings
+  tmp="$(mktemp)"
+  curl -fsSL https://pgp.mongodb.com/server-8.0.asc | gpg --batch --dearmor > "$tmp"
+  chmod 644 "$tmp"
+  mv "$tmp" /usr/share/keyrings/mongodb-server-8.0.gpg
+}
+
+ensure_mongodb_repo() {
+  local suite
+
+  apt-get -y install curl gnupg ca-certificates
+  install_mongodb_keyring
+
+  suite="$(debian_codename)"
+  write_mongodb_sources_list "$suite"
+  if ! apt-get update; then
+    if [ "$suite" != "bookworm" ]; then
+      echo "Official MongoDB 8.0 repo is not available for $suite; falling back to bookworm."
+      write_mongodb_sources_list bookworm
+      apt-get update
+    else
+      echo "Error: failed to update package lists from the MongoDB repository."
+      exit 1
+    fi
+  fi
+}
+
 apt_get() {
   local attempt status log
   log="$(mktemp)"
