@@ -1796,8 +1796,10 @@ EOF
 install mongodb
 
 Install MongoDB 8.0 Community Edition from the official MongoDB repo
-and enable the mongod service. Systemd unit status and journal logs are
-picked up by Alloy when monitoring is installed.
+and enable the mongod service. On Debian releases without server packages
+in the 8.0 suite (for example trixie), the bookworm suite is used.
+Systemd unit status and journal logs are picked up by Alloy when
+monitoring is installed.
 
 Usage:
   server-tool install mongodb [-y]

@@ -3144,6 +3144,10 @@ install_mongodb_keyring() {
   mv "$tmp" /usr/share/keyrings/mongodb-server-8.0.gpg
 }
 
+mongodb_org_available() {
+  apt-cache show mongodb-org >/dev/null 2>&1
+}
+
 ensure_mongodb_repo() {
   local suite
 
@@ -3153,12 +3157,27 @@ ensure_mongodb_repo() {
   suite="$(debian_codename)"
   write_mongodb_sources_list "$suite"
   if ! apt-get update; then
-    if [ "$suite" != "bookworm" ]; then
-      echo "Official MongoDB 8.0 repo is not available for $suite; falling back to bookworm."
-      write_mongodb_sources_list bookworm
-      apt-get update
-    else
+    if [ "$suite" = "bookworm" ]; then
       echo "Error: failed to update package lists from the MongoDB repository."
+      exit 1
+    fi
+    echo "Official MongoDB 8.0 repo is not available for $suite; falling back to bookworm."
+    write_mongodb_sources_list bookworm
+    apt-get update
+  fi
+
+  # Trixie publishes an 8.0 InRelease with mongosh/tools only; the server
+  # metapackage (mongodb-org) lives in the bookworm suite.
+  if ! mongodb_org_available; then
+    if [ "$suite" = "bookworm" ]; then
+      echo "Error: mongodb-org is not available from the MongoDB 8.0 repository."
+      exit 1
+    fi
+    echo "MongoDB 8.0 server packages are not available for $suite; falling back to bookworm."
+    write_mongodb_sources_list bookworm
+    apt-get update
+    if ! mongodb_org_available; then
+      echo "Error: mongodb-org is not available from the MongoDB 8.0 repository."
       exit 1
     fi
   fi
