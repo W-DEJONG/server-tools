@@ -31,6 +31,11 @@ username="${positionals[0]}"
 app_name="${positionals[1]}"
 require_application "$username" "$app_name"
 
+if app_is_docker "$APP_NGINX_CONF"; then
+  echo "Error: application '$app_name' is a docker app; switch-php only applies to PHP apps."
+  exit 1
+fi
+
 old_php_version="$(app_php_version_from_nginx "$APP_NGINX_CONF")"
 if [ -z "$old_php_version" ]; then
   echo "Error: could not determine PHP version from $APP_NGINX_CONF"

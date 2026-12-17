@@ -51,10 +51,21 @@ username="${positionals[0]}"
 app_name="${positionals[1]}"
 require_application "$username" "$app_name"
 
-php_version="$(app_php_version_from_nginx "$APP_NGINX_CONF")"
-if [ -z "$php_version" ]; then
-  echo "Error: could not determine PHP version from $APP_NGINX_CONF"
-  exit 1
+app_mode="$(app_mode_from_nginx "$APP_NGINX_CONF")"
+php_version=""
+forward_port=""
+if [ "$app_mode" = "docker" ]; then
+  forward_port="$(app_forward_port_from_nginx "$APP_NGINX_CONF" || true)"
+  if [ -z "$forward_port" ]; then
+    echo "Error: could not determine forward port from $APP_NGINX_CONF"
+    exit 1
+  fi
+else
+  php_version="$(app_php_version_from_nginx "$APP_NGINX_CONF")"
+  if [ -z "$php_version" ]; then
+    echo "Error: could not determine PHP version from $APP_NGINX_CONF"
+    exit 1
+  fi
 fi
 
 if [ -z "$domain" ]; then
@@ -83,6 +94,10 @@ echo "Username: $username"
 echo "Application: $app_name"
 echo "Domain: $domain"
 echo "Server names: $server_names"
+if [ "$app_mode" = "docker" ]; then
+  echo "App mode: docker"
+  echo "Forward port: $forward_port"
+fi
 if [ "$self_signed" -eq 1 ]; then
   echo "Certificate: self-signed"
 elif [ -n "$email" ]; then
@@ -132,7 +147,7 @@ request_letsencrypt_cert() {
   local names
   names="$(certificate_name_list)"
   # shellcheck disable=SC2086
-  request_letsencrypt_names "$domain" "$APP_ROOT/current/public" "$mode" "$email" $names
+  request_letsencrypt_names "$domain" "$(app_acme_webroot "$APP_ROOT" "$APP_NGINX_CONF")" "$mode" "$email" $names
   copy_letsencrypt_to_app "$domain" "$ssl_cert" "$ssl_key"
   write_letsencrypt_deploy_hook "$username" "$app_name" "$domain" "$ssl_cert" "$ssl_key"
   ensure_certbot_autorenew
@@ -243,17 +258,32 @@ else
 
   apply_cert_permissions
 
-  render_nginx_app_conf \
-    "$(nginx_laravel_template "$(nginx_php_mode_from_conf "$APP_NGINX_CONF")" 1)" \
-    "$APP_NGINX_CONF" \
-    "$username" \
-    "$app_name" \
-    "$APP_ROOT" \
-    "$php_version" \
-    "$(app_http_port_from_nginx "$APP_NGINX_CONF")" \
-    "$server_names" \
-    "$ssl_cert" \
-    "$ssl_key"
+  if [ "$app_mode" = "docker" ]; then
+    render_nginx_app_conf \
+      "$(nginx_docker_template 1)" \
+      "$APP_NGINX_CONF" \
+      "$username" \
+      "$app_name" \
+      "$APP_ROOT" \
+      "" \
+      "$(app_http_port_from_nginx "$APP_NGINX_CONF")" \
+      "$server_names" \
+      "$ssl_cert" \
+      "$ssl_key" \
+      "$forward_port"
+  else
+    render_nginx_app_conf \
+      "$(nginx_laravel_template "$(nginx_php_mode_from_conf "$APP_NGINX_CONF")" 1)" \
+      "$APP_NGINX_CONF" \
+      "$username" \
+      "$app_name" \
+      "$APP_ROOT" \
+      "$php_version" \
+      "$(app_http_port_from_nginx "$APP_NGINX_CONF")" \
+      "$server_names" \
+      "$ssl_cert" \
+      "$ssl_key"
+  fi
   chown "$username:$username" "$APP_NGINX_CONF"
   render_app_redirects_conf "$APP_ROOT" "$APP_NGINX_CONF" "$username"
 fi

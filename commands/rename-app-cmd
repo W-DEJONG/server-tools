@@ -49,10 +49,21 @@ if [ -e "$new_root" ]; then
   exit 1
 fi
 
-php_version="$(app_php_version_from_nginx "$old_nginx_conf")"
-if [ -z "$php_version" ]; then
-  echo "Error: could not determine PHP version from $old_nginx_conf"
-  exit 1
+app_mode="$(app_mode_from_nginx "$old_nginx_conf")"
+php_version=""
+forward_port=""
+if [ "$app_mode" = "docker" ]; then
+  forward_port="$(app_forward_port_from_nginx "$old_nginx_conf" || true)"
+  if [ -z "$forward_port" ]; then
+    echo "Error: could not determine forward port from $old_nginx_conf"
+    exit 1
+  fi
+else
+  php_version="$(app_php_version_from_nginx "$old_nginx_conf")"
+  if [ -z "$php_version" ]; then
+    echo "Error: could not determine PHP version from $old_nginx_conf"
+    exit 1
+  fi
 fi
 
 current_server_names="$(app_server_names_from_nginx "$old_nginx_conf")"
@@ -115,6 +126,10 @@ echo "Username: $username"
 echo "Application: $old_app"
 echo "New name: $new_app"
 echo "Server name: $server_name"
+if [ "$app_mode" = "docker" ]; then
+  echo "App mode: docker"
+  echo "Forward port: $forward_port"
+fi
 if [ "$keep_domain" -eq 1 ]; then
   echo "Keep domain: yes"
 fi
@@ -161,7 +176,38 @@ if [ -f "$new_root/php-fpm/${old_app}.conf" ]; then
   mv "$new_root/php-fpm/${old_app}.conf" "$new_root/php-fpm/${new_app}.conf"
 fi
 
-cat > "$new_root/php-fpm/${new_app}.conf" <<EOF
+ssl_cert="$new_root/nginx/ssl/${ssl_domain}.pem"
+ssl_key="$new_root/nginx/ssl/${ssl_domain}.key"
+if [ "$app_mode" = "docker" ]; then
+  if [ "$ssl_enabled" -eq 1 ]; then
+    render_nginx_app_conf \
+      "$(nginx_docker_template 1)" \
+      "$new_root/nginx/${new_app}.conf" \
+      "$username" \
+      "$new_app" \
+      "$new_root" \
+      "" \
+      "$http_port" \
+      "$server_name" \
+      "$ssl_cert" \
+      "$ssl_key" \
+      "$forward_port"
+  else
+    render_nginx_app_conf \
+      "$(nginx_docker_template 0)" \
+      "$new_root/nginx/${new_app}.conf" \
+      "$username" \
+      "$new_app" \
+      "$new_root" \
+      "" \
+      "$http_port" \
+      "$server_name" \
+      "" \
+      "" \
+      "$forward_port"
+  fi
+else
+  cat > "$new_root/php-fpm/${new_app}.conf" <<EOF
 [${username}_${new_app}]
 user = $username
 group = $username
@@ -174,32 +220,31 @@ pm.start_servers = 2
 pm.min_spare_servers = 1
 pm.max_spare_servers = 3
 EOF
-chown "$username:$username" "$new_root/php-fpm/${new_app}.conf"
+  chown "$username:$username" "$new_root/php-fpm/${new_app}.conf"
 
-ssl_cert="$new_root/nginx/ssl/${ssl_domain}.pem"
-ssl_key="$new_root/nginx/ssl/${ssl_domain}.key"
-if [ "$ssl_enabled" -eq 1 ]; then
-  render_nginx_app_conf \
-    "$(nginx_laravel_template "$nginx_php_mode" 1)" \
-    "$new_root/nginx/${new_app}.conf" \
-    "$username" \
-    "$new_app" \
-    "$new_root" \
-    "$php_version" \
-    "$http_port" \
-    "$server_name" \
-    "$ssl_cert" \
-    "$ssl_key"
-else
-  render_nginx_app_conf \
-    "$(nginx_laravel_template "$nginx_php_mode" 0)" \
-    "$new_root/nginx/${new_app}.conf" \
-    "$username" \
-    "$new_app" \
-    "$new_root" \
-    "$php_version" \
-    "$http_port" \
-    "$server_name"
+  if [ "$ssl_enabled" -eq 1 ]; then
+    render_nginx_app_conf \
+      "$(nginx_laravel_template "$nginx_php_mode" 1)" \
+      "$new_root/nginx/${new_app}.conf" \
+      "$username" \
+      "$new_app" \
+      "$new_root" \
+      "$php_version" \
+      "$http_port" \
+      "$server_name" \
+      "$ssl_cert" \
+      "$ssl_key"
+  else
+    render_nginx_app_conf \
+      "$(nginx_laravel_template "$nginx_php_mode" 0)" \
+      "$new_root/nginx/${new_app}.conf" \
+      "$username" \
+      "$new_app" \
+      "$new_root" \
+      "$php_version" \
+      "$http_port" \
+      "$server_name"
+  fi
 fi
 chown "$username:$username" "$new_root/nginx/${new_app}.conf"
 render_app_redirects_conf "$new_root" "$new_root/nginx/${new_app}.conf" "$username"
@@ -238,15 +283,19 @@ for file in "$new_root/nginx/auth.inc" "$new_root/nginx/auth.inc.enabled" "$new_
 done
 
 echo "include $new_root/nginx/*.conf;" > "/etc/nginx/conf.d/${username}_${new_app}.conf"
-mkdir -p "/etc/php/${php_version}/fpm/pool.d"
-echo "include=$new_root/php-fpm/${new_app}.conf" > "/etc/php/${php_version}/fpm/pool.d/${username}_${new_app}.conf"
+if [ "$app_mode" != "docker" ]; then
+  mkdir -p "/etc/php/${php_version}/fpm/pool.d"
+  echo "include=$new_root/php-fpm/${new_app}.conf" > "/etc/php/${php_version}/fpm/pool.d/${username}_${new_app}.conf"
+fi
 
 apply_app_nginx_acl "$username" "$new_root"
 ensure_app_supervisor "$username" "$new_app" "$new_root"
 apply_app_crontab "$username" "$new_app" "$new_root"
 
-php-fpm${php_version} -tt
-systemctl restart php${php_version}-fpm
+if [ "$app_mode" != "docker" ]; then
+  php-fpm${php_version} -tt
+  systemctl restart php${php_version}-fpm
+fi
 reload_nginx
 reload_supervisor
 

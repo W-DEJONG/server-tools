@@ -1,0 +1,33 @@
+#!/bin/bash
+set -eo pipefail
+
+# shellcheck disable=SC1091
+source "$SERVER_TOOL_ROOT/lib/common"
+
+confirm_or_exit "This will install Docker Engine and the Compose plugin. Do you want to proceed? (y/n): "
+
+arch="$(debian_arch)"
+case "$arch" in
+  amd64|arm64)
+    ;;
+  *)
+    echo "Error: Docker Engine is only packaged for amd64 and arm64 on Debian. Detected: $arch"
+    exit 1
+    ;;
+esac
+
+if dpkg -l docker.io docker-doc docker-compose docker-buildx podman-docker 2>/dev/null | grep -q '^ii'; then
+  echo "Error: unofficial Docker packages are installed and conflict with docker-ce."
+  echo "Remove them first (docker.io, docker-doc, docker-compose, docker-buildx, podman-docker),"
+  echo "then re-run: server-tool install docker"
+  exit 1
+fi
+
+echo "Installing Docker Engine..."
+ensure_docker_repo
+apt install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+systemctl enable --now docker
+ensure_alloy_docker_group
+if [ "${ALLOY_DOCKER_GROUP_ADDED:-0}" = "1" ] && systemctl is-active --quiet alloy 2>/dev/null; then
+  systemctl restart alloy
+fi

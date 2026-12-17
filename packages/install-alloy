@@ -132,6 +132,7 @@ fi
 if getent group adm >/dev/null; then
   usermod -a -G adm alloy
 fi
+ensure_alloy_docker_group
 
 install_alloy_config "$url" "$api_key" "$server_name" "$layout"
 write_alloy_layout "$layout"

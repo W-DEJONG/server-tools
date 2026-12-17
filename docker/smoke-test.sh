@@ -96,6 +96,7 @@ server-tool help install alloy | grep -q -- '--api-key-file'
 server-tool help install alloy | grep -q -- '--forge'
 server-tool help install alloy | grep -q -- '--monitoring'
 server-tool help install alloy | grep -q 'Ubuntu 22.04'
+server-tool help install alloy | grep -q 'logtype=docker'
 server-tool help install monitoring | grep -q -- '-d <domain>'
 server-tool help update-grafana | grep -q 'Usage:'
 server-tool help update-monitoring | grep -q 'Usage:'
@@ -108,6 +109,8 @@ server-tool help status | grep -q 'default host'
 server-tool help install nginx | grep -q 'default host'
 server-tool help install k6 | grep -q 'k6-amqp'
 server-tool help install mongodb | grep -q 'MongoDB 8.0'
+server-tool help install docker | grep -q 'Compose plugin'
+server-tool help install docker | grep -q 'docker group'
 server-tool help update-probes | grep -q 'Usage:'
 server-tool help upgrade-meilisearch | grep -q 'Usage:'
 server-tool help upgrade-meilisearch | grep -q -- '--reset'
@@ -609,6 +612,9 @@ grep -F '(?P<result>ok|failed)' /etc/alloy/config.alloy >/dev/null
 test -f /var/log/server-tool/backup.log
 grep -F 'loki_process_custom_nginx_requests_total' /etc/alloy/config.alloy >/dev/null
 grep -F 'host=(?P<domain>' /etc/alloy/config.alloy >/dev/null
+grep -F 'discovery.docker "containers"' /etc/alloy/config.alloy >/dev/null
+grep -F 'loki.source.docker "containers"' /etc/alloy/config.alloy >/dev/null
+grep -F 'logtype = "docker"' /etc/alloy/config.alloy >/dev/null
 if grep -F 'releases/' /etc/alloy/config.alloy; then
     echo "Expected Alloy to follow current/storage/logs instead of release directories"
     exit 1
@@ -711,6 +717,12 @@ server-tool install memcached -y
 
 echo "==> install redis"
 server-tool install redis -y
+
+echo "==> install docker"
+server-tool install docker -y
+systemctl is-active --quiet docker
+docker compose version >/dev/null
+id -nG alloy | tr ' ' '\n' | grep -qx docker
 
 echo "==> install mongodb"
 server-tool install mongodb -y

@@ -64,6 +64,7 @@ server-tool install postgresql -y 17 18
 server-tool install memcached
 server-tool install redis
 server-tool install mongodb
+server-tool install docker
 server-tool install meilisearch
 # k6 v0.55.0 with the AMQP module, installed as /usr/local/bin/k6-amqp
 server-tool install k6
@@ -72,6 +73,7 @@ server-tool install monitoring -d grafana.example.com -e admin@example.com
 server-tool install monitoring -d grafana.example.com -e admin@example.com -y
 server-tool install alloy --url https://grafana.example.com --api-key-file /root/monitoring-api.key
 server-tool install alloy --url https://grafana.example.com --api-key-file /root/monitoring-api.key -y
+# Alloy also discovers Docker container logs when Docker is installed (alloy joins the docker group).
 # Laravel Forge on Ubuntu 22.04 or 24.04. Copy the monitoring API key onto that server first.
 server-tool install alloy --url https://grafana.example.com --api-key-file /root/monitoring-api.key --forge
 server-tool install alloy --url https://grafana.example.com --api-key-file /root/monitoring-api.key --forge -y

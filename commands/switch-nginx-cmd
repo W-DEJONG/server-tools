@@ -36,6 +36,11 @@ username="${positionals[0]}"
 app_name="${positionals[1]}"
 require_application "$username" "$app_name"
 
+if app_is_docker "$APP_NGINX_CONF"; then
+  echo "Error: application '$app_name' is a docker app; switch-nginx only applies to PHP apps."
+  exit 1
+fi
+
 current_mode="$(nginx_php_mode_from_conf "$APP_NGINX_CONF")"
 if [ -z "$nginx_php_mode" ]; then
   if [ "${ASSUME_YES:-0}" = "1" ]; then

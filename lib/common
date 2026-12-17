@@ -231,6 +231,50 @@ app_php_version_from_nginx() {
   sed -n 's|.*unix:/run/php/php\([0-9][0-9.]*\)-fpm-.*|\1|p' "$conf" | head -1
 }
 
+app_mode_from_nginx() {
+  local conf="$1"
+  local mode
+  mode="$(sed -n 's/^# nginx-app-mode: //p' "$conf" | head -1)"
+  if [ "$mode" = "docker" ]; then
+    printf '%s\n' docker
+    return 0
+  fi
+  nginx_php_mode_from_conf "$conf"
+}
+
+app_is_docker() {
+  local conf="$1"
+  [ "$(app_mode_from_nginx "$conf")" = "docker" ]
+}
+
+app_forward_port_from_nginx() {
+  local conf="$1"
+  local port=""
+  port="$(sed -n 's/^# nginx-forward-port: //p' "$conf" | head -1)"
+  if nginx_http_port_is_valid "$port"; then
+    printf '%s\n' "$port"
+    return 0
+  fi
+  port="$(sed -n 's|.*proxy_pass http://127\.0\.0\.1:\([0-9][0-9]*\).*|\1|p' "$conf" | head -1)"
+  if nginx_http_port_is_valid "$port"; then
+    printf '%s\n' "$port"
+    return 0
+  fi
+  return 1
+}
+
+app_acme_webroot() {
+  local app_root="$1"
+  local conf="${2:-}"
+  if [ -n "$conf" ] && [ -f "$conf" ] && app_is_docker "$conf"; then
+    printf '%s\n' "${app_root}/public"
+  elif [ -d "${app_root}/public" ] && [ ! -e "${app_root}/current/public" ]; then
+    printf '%s\n' "${app_root}/public"
+  else
+    printf '%s\n' "${app_root}/current/public"
+  fi
+}
+
 app_server_name_from_nginx() {
   local conf="$1"
   sed -n 's/^[[:space:]]*server_name[[:space:]]*\([^;[:space:]]*\).*/\1/p' "$conf" | head -1
@@ -495,7 +539,7 @@ sync_app_letsencrypt_names() {
   local email="$8"
   shift 8
 
-  request_letsencrypt_names "$lineage" "$app_root/current/public" "$mode" "$email" "$@"
+  request_letsencrypt_names "$lineage" "$(app_acme_webroot "$app_root")" "$mode" "$email" "$@"
   copy_letsencrypt_to_app "$lineage" "$ssl_cert" "$ssl_key"
   write_letsencrypt_deploy_hook "$username" "$app_name" "$lineage" "$ssl_cert" "$ssl_key"
   chmod 640 "$ssl_cert" "$ssl_key"
@@ -588,9 +632,14 @@ render_nginx_app_conf() {
   local server_name="$8"
   local ssl_cert="${9:-}"
   local ssl_key="${10:-}"
+  local forward_port="${11:-}"
 
   if ! nginx_http_port_is_valid "$http_port"; then
     echo "Error: invalid HTTP port '$http_port'."
+    exit 1
+  fi
+  if [ -n "$forward_port" ] && ! nginx_http_port_is_valid "$forward_port"; then
+    echo "Error: invalid forward port '$forward_port'."
     exit 1
   fi
 
@@ -600,6 +649,7 @@ render_nginx_app_conf() {
       -e "s|{{APP_ROOT}}|$app_root|g" \
       -e "s|{{PHP_VERSION}}|$php_version|g" \
       -e "s|{{HTTP_PORT}}|$http_port|g" \
+      -e "s|{{FORWARD_PORT}}|$forward_port|g" \
       -e "s|{{SERVER_NAME}}|$server_name|g" \
       -e "s|{{SSL_CERT}}|$ssl_cert|g" \
       -e "s|{{SSL_KEY}}|$ssl_key|g" \
@@ -745,7 +795,7 @@ render_app_redirects_conf() {
       exit 1
     fi
   fi
-  webroot="${app_root}/current/public"
+  webroot="$(app_acme_webroot "$app_root" "$nginx_conf")"
 
   {
     echo "# Managed by server-tool. Host redirects for this application."
@@ -879,6 +929,41 @@ nginx_laravel_template() {
   else
     printf '%s\n' "$SERVER_TOOL_ROOT/templates/nginx-laravel-ssl-legacy.conf"
   fi
+}
+
+nginx_docker_template() {
+  local ssl="$1"
+  case "$ssl" in
+    0)
+      printf '%s\n' "$SERVER_TOOL_ROOT/templates/nginx-docker.conf"
+      ;;
+    1)
+      printf '%s\n' "$SERVER_TOOL_ROOT/templates/nginx-docker-ssl.conf"
+      ;;
+    *)
+      echo "Error: nginx template SSL flag must be 0 or 1."
+      exit 1
+      ;;
+  esac
+}
+
+write_docker_compose_stub() {
+  local dest="$1"
+  local forward_port="$2"
+
+  if ! nginx_http_port_is_valid "$forward_port"; then
+    echo "Error: invalid forward port '$forward_port'."
+    exit 1
+  fi
+
+  cat > "$dest" <<EOF
+services:
+  app:
+    image: nginx:alpine
+    ports:
+      - "127.0.0.1:${forward_port}:80"
+    # Replace image/command with your stack.
+EOF
 }
 
 select_nginx_php_mode() {
@@ -2170,18 +2255,23 @@ apply_app_nginx_acl() {
     exit 1
   fi
 
-  mkdir -p "$releases"
-  chown "$username:$username" "$releases"
-
   echo "Setting ACL permissions for $app_root"
   setfacl -m "u:${nginx_user}:--x" "$user_home"
   setfacl -m "u:${nginx_user}:--x" "$app_root"
-  setfacl -R -m "u:${nginx_user}:rX" "$releases"
-  setfacl -R -m "d:u:${nginx_user}:rX" "$releases"
+
+  if [ -d "$releases" ]; then
+    setfacl -R -m "u:${nginx_user}:rX" "$releases"
+    setfacl -R -m "d:u:${nginx_user}:rX" "$releases"
+  fi
 
   if [ -d "$app_root/install" ]; then
     setfacl -R -m "u:${nginx_user}:rX" "$app_root/install"
     setfacl -R -m "d:u:${nginx_user}:rX" "$app_root/install"
+  fi
+
+  if [ -d "$app_root/public" ]; then
+    setfacl -R -m "u:${nginx_user}:rX" "$app_root/public"
+    setfacl -R -m "d:u:${nginx_user}:rX" "$app_root/public"
   fi
 
   if [ -d "$app_root/current" ] && [ ! -L "$app_root/current" ]; then
@@ -3183,6 +3273,66 @@ ensure_mongodb_repo() {
   fi
 }
 
+write_docker_sources_list() {
+  local suite="$1"
+  local arch
+
+  arch="$(debian_arch)"
+  cat > /etc/apt/sources.list.d/docker.sources <<EOF
+Types: deb
+URIs: https://download.docker.com/linux/debian
+Suites: ${suite}
+Components: stable
+Architectures: ${arch}
+Signed-By: /etc/apt/keyrings/docker.asc
+EOF
+}
+
+install_docker_keyring() {
+  apt-get -y install ca-certificates curl
+  install -m 0755 -d /etc/apt/keyrings
+  curl -fsSL https://download.docker.com/linux/debian/gpg -o /etc/apt/keyrings/docker.asc
+  chmod a+r /etc/apt/keyrings/docker.asc
+}
+
+ensure_docker_repo() {
+  local suite
+
+  install_docker_keyring
+
+  suite="$(debian_codename)"
+  write_docker_sources_list "$suite"
+  if ! apt-get update; then
+    if [ "$suite" = "bookworm" ]; then
+      echo "Error: failed to update package lists from the Docker repository."
+      exit 1
+    fi
+    echo "Official Docker repo is not available for $suite; falling back to bookworm."
+    write_docker_sources_list bookworm
+    apt-get update
+  fi
+}
+
+# Add the alloy user to the docker group so loki.source.docker can read
+# /var/run/docker.sock. Sets ALLOY_DOCKER_GROUP_ADDED=1 when membership
+# was newly granted (callers that already have Alloy running should
+# restart it so the group takes effect).
+ensure_alloy_docker_group() {
+  ALLOY_DOCKER_GROUP_ADDED=0
+  if ! id alloy &>/dev/null; then
+    return 0
+  fi
+  if ! getent group docker >/dev/null; then
+    return 0
+  fi
+  if id -nG alloy | tr ' ' '\n' | grep -qx docker; then
+    return 0
+  fi
+
+  usermod -aG docker alloy
+  ALLOY_DOCKER_GROUP_ADDED=1
+}
+
 apt_get() {
   local attempt status log
   log="$(mktemp)"
@@ -3797,7 +3947,7 @@ list_server_tool_apps_verbose() {
     rows+=("$(printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s' \
       "$username" \
       "$app_name" \
-      "$(nginx_php_mode_from_conf "$conf")" \
+      "$(app_mode_from_nginx "$conf")" \
       "$(app_auth_column "${app_root}/nginx/auth.inc")" \
       "$(app_ssl_column "$conf")" \
       "$(app_backup_column "$username" "$app_name")" \

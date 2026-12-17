@@ -1791,6 +1791,25 @@ Examples:
   server-tool install meilisearch -y
 EOF
       ;;
+    docker)
+      cat <<'EOF'
+install docker
+
+Install Docker Engine and the Compose plugin from the official Docker
+repo. Only root can run Docker by default; use create-docker-user to
+grant a login user access. When Alloy is already installed, the alloy
+user is added to the docker group so container logs can be shipped.
+
+Usage:
+  server-tool install docker [-y]
+
+Options:
+  -y, --yes      Skip confirmation prompts
+
+Examples:
+  server-tool install docker -y
+EOF
+      ;;
     mongodb)
       cat <<'EOF'
 install mongodb
@@ -1960,6 +1979,9 @@ switch keeps the same file. A Laravel entry and its stack trace stay one
 event, labeled with its level (ERROR, INFO, WARNING). Nginx error lines
 get the same level labels. Nginx access lines are counted as incoming
 requests, with the domain taken from host= at the end of each line.
+Docker container stdout/stderr are discovered via the Docker socket and
+labeled logtype=docker (plus container / compose labels). When Docker is
+installed, the alloy user is added to the docker group so that works.
 Existing applications are picked up during install. Later create-app,
 domain, SSL, rename and delete commands update the HTTP checks.
 update-probes also rewrites the Alloy config.
