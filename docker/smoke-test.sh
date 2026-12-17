@@ -928,8 +928,10 @@ test "$(verbose_app_field testdev demo SSL)" = off
 test "$(verbose_app_field testdev demo BACKUP)" = off
 test "$(verbose_app_field testdev demo SCHEDULER)" = off
 test "$(verbose_app_field testdev demo WORKERS)" = off
-[[ "$(server-tool status | awk 'NR==1')" == "SSH password login: disabled" ]]
+server-tool status | grep -qE '^Public IP: ([0-9]+\.[0-9]+\.[0-9]+\.[0-9]+|unavailable)$'
+server-tool status | grep -qF "SSH password login: disabled"
 server-tool status | grep -qF "PHP ${php_version} FPM: session.upload_progress.enabled = Off"
+server-tool help status | grep -q 'Public IP'
 server-tool status | grep -qF "Default host *:80: explicit"
 [[ "$(server-tool status | awk '$1=="testdev" && $2=="demo" {print $3}')" == "strict" ]]
 getfacl /home/testdev/demo/log | grep -q 'user:alloy:r-x'

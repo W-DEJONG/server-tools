@@ -7,6 +7,7 @@ if [ $# -ne 0 ]; then
   exit 1
 fi
 
+echo "Public IP: $(public_ipv4)"
 echo "SSH password login: $(ssh_password_login_state)"
 echo
 mysql_status

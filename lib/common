@@ -4121,6 +4121,24 @@ ssh_password_login_state() {
   fi
 }
 
+# Public IPv4 as seen from the internet (curl -4 ifconfig.me).
+# Prints "unavailable" when curl is missing, times out, or the reply
+# is not an IPv4 address.
+public_ipv4() {
+  local ip=""
+  if ! command -v curl >/dev/null 2>&1; then
+    printf '%s\n' unavailable
+    return 0
+  fi
+  ip="$(curl -4 -fsS --max-time 3 ifconfig.me 2>/dev/null || true)"
+  ip="$(printf '%s' "$ip" | tr -d '[:space:]')"
+  if [[ "$ip" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]]; then
+    printf '%s\n' "$ip"
+  else
+    printf '%s\n' unavailable
+  fi
+}
+
 monitoring_json_escape() {
   local value="$1"
   value="${value//\\/\\\\}"

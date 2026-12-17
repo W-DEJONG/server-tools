@@ -77,7 +77,7 @@ command_summary() {
     show-ssh-key) echo "Print an application user's private SSH key as base64" ;;
     start-horizon) echo "Start an application's Laravel Horizon Supervisor program" ;;
     start-queue) echo "Start an application's Laravel queue Supervisor program" ;;
-    status) echo "Show SSH password login, PHP upload progress, the nginx default host, and a verbose application overview" ;;
+    status) echo "Show public IP, SSH password login, PHP upload progress, the nginx default host, and a verbose application overview" ;;
     stop-horizon) echo "Stop an application's Laravel Horizon Supervisor program" ;;
     stop-queue) echo "Stop an application's Laravel queue Supervisor program" ;;
     switch-nginx) echo "Switch an application's nginx PHP mode between strict and legacy" ;;
@@ -1308,10 +1308,13 @@ EOF
       cat <<'EOF'
 status
 
-Show whether SSH password login is enabled, whether PHP-FPM session
-upload progress is off, whether every nginx listen socket has an
-explicit default host, then the verbose application list.
+Show the server's public IPv4 address, whether SSH password login is
+enabled, whether PHP-FPM session upload progress is off, whether every
+nginx listen socket has an explicit default host, then the verbose
+application list.
 
+Public IP is looked up with curl -4 ifconfig.me (3s timeout). When that
+fails, status prints "unavailable" and continues.
 Password login is disabled only when sshd's effective configuration has
 both passwordauthentication and kbdinteractiveauthentication set to no.
 The upload-progress lines are the same check as
