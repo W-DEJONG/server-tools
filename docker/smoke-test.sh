@@ -723,6 +723,7 @@ server-tool install docker -y
 systemctl is-active --quiet docker
 docker compose version >/dev/null
 id -nG alloy | tr ' ' '\n' | grep -qx docker
+server-tool status | grep -qE '^Docker: installed, service '
 
 echo "==> install mongodb"
 server-tool install mongodb -y
@@ -932,6 +933,8 @@ server-tool status | grep -qE '^Public IP: ([0-9]+\.[0-9]+\.[0-9]+\.[0-9]+|unava
 server-tool status | grep -qF "SSH password login: disabled"
 server-tool status | grep -qF "PHP ${php_version} FPM: session.upload_progress.enabled = Off"
 server-tool help status | grep -q 'Public IP'
+server-tool help status | grep -q 'Docker is listed only'
+server-tool status | grep -qE '^Docker: installed, service '
 server-tool status | grep -qF "Default host *:80: explicit"
 [[ "$(server-tool status | awk '$1=="testdev" && $2=="demo" {print $3}')" == "strict" ]]
 getfacl /home/testdev/demo/log | grep -q 'user:alloy:r-x'

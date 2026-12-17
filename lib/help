@@ -1309,12 +1309,13 @@ EOF
 status
 
 Show the server's public IPv4 address, whether SSH password login is
-enabled, whether PHP-FPM session upload progress is off, whether every
-nginx listen socket has an explicit default host, then the verbose
-application list.
+enabled, installed database and cache services, whether PHP-FPM session
+upload progress is off, whether every nginx listen socket has an
+explicit default host, then the verbose application list.
 
 Public IP is looked up with curl -4 ifconfig.me (3s timeout). When that
 fails, status prints "unavailable" and continues.
+Docker is listed only when it is installed; otherwise that line is omitted.
 Password login is disabled only when sshd's effective configuration has
 both passwordauthentication and kbdinteractiveauthentication set to no.
 The upload-progress lines are the same check as

@@ -4049,6 +4049,14 @@ meilisearch_status() {
   echo "Meilisearch: installed, service $(systemd_unit_state meilisearch), listen $addr"
 }
 
+# Only prints when Docker is installed; otherwise silent.
+docker_status() {
+  if ! command -v docker >/dev/null 2>&1; then
+    return 0
+  fi
+  echo "Docker: installed, service $(systemd_unit_state docker)"
+}
+
 redis_status() {
   local conf="/etc/redis/redis.conf" bind="" port=""
   if ! command -v redis-server >/dev/null 2>&1; then
